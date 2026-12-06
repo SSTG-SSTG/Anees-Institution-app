@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "417098945444",
+    "project_id": "anees-institution",
+    "storage_bucket": "anees-institution.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:417098945444:android:24a37c8ed2e761cc91a731",
+        "android_client_info": {
+          "package_name": "com.sstg.aneesinstitution"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC-DVKGPrBAB5exBT1SEiQ__UiS5pxB7U4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
