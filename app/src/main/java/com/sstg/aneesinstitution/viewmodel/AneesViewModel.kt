@@ -75,6 +75,17 @@ class AneesViewModel(application: Application) : AndroidViewModel(application) {
                         historyMap[k] = histObj.getString(k)
                     }
                 }
+
+                val recObj = obj.optJSONObject("receiptHistory")
+                val receiptMap = mutableMapOf<String, String>()
+                if (recObj != null) {
+                    val keys = recObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        receiptMap[k] = recObj.getString(k)
+                    }
+                }
+
                 list.add(
                     StudentEntity(
                         id = id,
@@ -93,6 +104,7 @@ class AneesViewModel(application: Application) : AndroidViewModel(application) {
                         isFeePaid = obj.optBoolean("isFeePaid", false),
                         lastPaidMonth = obj.optString("lastPaidMonth", "2026-09"),
                         paymentHistory = historyMap,
+                        receiptHistory = receiptMap,
                         notes = obj.optString("notes", "")
                     )
                 )
@@ -113,6 +125,10 @@ class AneesViewModel(application: Application) : AndroidViewModel(application) {
                 for ((k, v) in s.paymentHistory) {
                     histObj.put(k, v)
                 }
+                val recObj = JSONObject()
+                for ((k, v) in s.receiptHistory) {
+                    recObj.put(k, v)
+                }
                 val obj = JSONObject().apply {
                     put("id", s.id)
                     put("name", s.name)
@@ -130,6 +146,7 @@ class AneesViewModel(application: Application) : AndroidViewModel(application) {
                     put("isFeePaid", s.isFeePaid)
                     put("lastPaidMonth", s.lastPaidMonth)
                     put("paymentHistory", histObj)
+                    put("receiptHistory", recObj)
                     put("notes", s.notes)
                 }
                 jsonArray.put(obj)
@@ -615,6 +632,11 @@ class AneesViewModel(application: Application) : AndroidViewModel(application) {
                         ?: (doc.get("paymentHistory") as? Map<String, String>) 
                         ?: emptyMap()
 
+                    @Suppress("UNCHECKED_CAST")
+                    val recMap = (doc.get("receipt_history") as? Map<String, String>)
+                        ?: (doc.get("receiptHistory") as? Map<String, String>)
+                        ?: emptyMap()
+
                     val nameVal = doc.getString("name") ?: ""
                     val studentClassVal = doc.getString("student_class") ?: doc.getString("studentClass") ?: "10th Standard"
                     val schoolVal = doc.getString("school") ?: ""
@@ -660,12 +682,35 @@ class AneesViewModel(application: Application) : AndroidViewModel(application) {
                             isFeePaid = isPaidVal,
                             lastPaidMonth = lastPaidVal,
                             paymentHistory = histMap,
+                            receiptHistory = recMap,
                             notes = notesVal
                         )
                     )
                 }
                 val localStudents = _students.value
-                val mergedStudents = (localStudents + list).distinctBy { it.id }
+                val mergedStudents = (localStudents + list)
+                    .groupBy { it.id }
+                    .map { (id, studentList) ->
+                        if (studentList.size == 1) {
+                            studentList[0]
+                        } else {
+                            val local = studentList.find { it in localStudents } ?: studentList[0]
+                            val cloud = studentList.find { it in list } ?: studentList[0]
+
+                            val combinedHistory = cloud.paymentHistory + local.paymentHistory
+                            val combinedReceipts = cloud.receiptHistory + local.receiptHistory
+                            val latestPaidMonth = (combinedHistory.keys + listOf(cloud.lastPaidMonth, local.lastPaidMonth))
+                                .filter { it.isNotBlank() }
+                                .maxOrNull() ?: cloud.lastPaidMonth
+
+                            cloud.copy(
+                                isFeePaid = cloud.isFeePaid || local.isFeePaid,
+                                lastPaidMonth = latestPaidMonth,
+                                paymentHistory = combinedHistory,
+                                receiptHistory = combinedReceipts
+                            )
+                        }
+                    }
                 withContext(Dispatchers.Main) {
                     _students.value = mergedStudents
                     saveStudentsToPrefs(mergedStudents)
@@ -956,8 +1001,27 @@ class AneesViewModel(application: Application) : AndroidViewModel(application) {
                     val updatedStudent = student.copy(monthlyFee = newFee)
                     viewModelScope.launch(Dispatchers.IO) {
                         try {
-                            db.collection("students").document(student.id.toString())
-                                .update("monthly_fee", newFee).awaitTask()
+                            val studentMap = hashMapOf<String, Any>(
+                                "id" to updatedStudent.id,
+                                "name" to updatedStudent.name,
+                                "student_class" to updatedStudent.studentClass,
+                                "school" to updatedStudent.school,
+                                "parent_name" to updatedStudent.parentName,
+                                "parent_phone" to updatedStudent.parentPhone,
+                                "joining_date" to updatedStudent.joiningDate,
+                                "gender" to updatedStudent.gender,
+                                "medium" to updatedStudent.medium,
+                                "board" to updatedStudent.board,
+                                "group_name" to updatedStudent.groupName,
+                                "admission_date" to updatedStudent.admissionDate,
+                                "monthly_fee" to updatedStudent.monthlyFee,
+                                "is_fee_paid" to if (updatedStudent.isFeePaid) 1 else 0,
+                                "last_paid_month" to updatedStudent.lastPaidMonth,
+                                "payment_history" to updatedStudent.paymentHistory,
+                                "receipt_history" to updatedStudent.receiptHistory
+                            )
+                            db.collection("students").document(updatedStudent.id.toString()).set(studentMap).awaitTask()
+                            Log.d("FIRESTORE", "Updated monthly fee for student ${updatedStudent.id}: $newFee")
                         } catch (e: Exception) {
                             Log.e("FIRESTORE", "Error updating student monthly fee", e)
                         }
@@ -979,8 +1043,27 @@ class AneesViewModel(application: Application) : AndroidViewModel(application) {
                 val updatedStudent = student.copy(monthlyFee = newFee)
                 viewModelScope.launch(Dispatchers.IO) {
                     try {
-                        db.collection("students").document(student.id.toString())
-                            .update("monthly_fee", newFee).awaitTask()
+                        val studentMap = hashMapOf<String, Any>(
+                            "id" to updatedStudent.id,
+                            "name" to updatedStudent.name,
+                            "student_class" to updatedStudent.studentClass,
+                            "school" to updatedStudent.school,
+                            "parent_name" to updatedStudent.parentName,
+                            "parent_phone" to updatedStudent.parentPhone,
+                            "joining_date" to updatedStudent.joiningDate,
+                            "gender" to updatedStudent.gender,
+                            "medium" to updatedStudent.medium,
+                            "board" to updatedStudent.board,
+                            "group_name" to updatedStudent.groupName,
+                            "admission_date" to updatedStudent.admissionDate,
+                            "monthly_fee" to updatedStudent.monthlyFee,
+                            "is_fee_paid" to if (updatedStudent.isFeePaid) 1 else 0,
+                            "last_paid_month" to updatedStudent.lastPaidMonth,
+                            "payment_history" to updatedStudent.paymentHistory,
+                            "receipt_history" to updatedStudent.receiptHistory
+                        )
+                        db.collection("students").document(updatedStudent.id.toString()).set(studentMap).awaitTask()
+                        Log.d("FIRESTORE", "Updated monthly fee for student ${updatedStudent.id}: $newFee")
                     } catch (e: Exception) {
                         Log.e("FIRESTORE", "Error updating student monthly fee", e)
                     }
@@ -1461,19 +1544,33 @@ class AneesViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateStudentFeeStatus(studentId: Long, isPaid: Boolean, paymentMethod: String = "Cash") {
+    fun updateStudentFeeStatus(studentId: Long, isPaid: Boolean, paymentMethod: String = "Cash", receiptId: String = "") {
         val calendar = Calendar.getInstance()
         val monthKey = String.format(Locale.US, "%04d-%02d", calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH) + 1)
+        val finalReceiptId = if (receiptId.isNotBlank()) receiptId else String.format(Locale.US, "%05d", (10000..99999).random())
+
+        var targetStudent: StudentEntity? = null
+
         _students.update { list ->
             val updated = list.map { student ->
                 if (student.id == studentId) {
                     val newHistory = student.paymentHistory.toMutableMap()
+                    val newReceipts = student.receiptHistory.toMutableMap()
                     if (isPaid) {
                         newHistory[monthKey] = paymentMethod
+                        newReceipts[monthKey] = finalReceiptId
                     } else {
                         newHistory.remove(monthKey)
+                        newReceipts.remove(monthKey)
                     }
-                    student.copy(isFeePaid = isPaid, lastPaidMonth = monthKey, paymentHistory = newHistory)
+                    val updatedStudent = student.copy(
+                        isFeePaid = isPaid,
+                        lastPaidMonth = monthKey,
+                        paymentHistory = newHistory,
+                        receiptHistory = newReceipts
+                    )
+                    targetStudent = updatedStudent
+                    updatedStudent
                 } else {
                     student
                 }
@@ -1482,33 +1579,151 @@ class AneesViewModel(application: Application) : AndroidViewModel(application) {
             updated
         }
 
-        // Push fee update to Firestore
-        viewModelScope.launch(Dispatchers.IO) {
-            try {
-                val student = _students.value.find { it.id == studentId }
-                if (student != null) {
+        val studentToPush = targetStudent
+        if (studentToPush != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
                     val studentMap = hashMapOf(
-                        "id" to student.id,
-                        "name" to student.name,
-                        "student_class" to student.studentClass,
-                        "school" to student.school,
-                        "parent_name" to student.parentName,
-                        "parent_phone" to student.parentPhone,
-                        "joining_date" to student.joiningDate,
-                        "gender" to student.gender,
-                        "medium" to student.medium,
-                        "board" to student.board,
-                        "group_name" to student.groupName,
-                        "admission_date" to student.admissionDate,
-                        "monthly_fee" to student.monthlyFee,
-                        "is_fee_paid" to if (isPaid) 1 else 0,
+                        "id" to studentToPush.id,
+                        "name" to studentToPush.name,
+                        "student_class" to studentToPush.studentClass,
+                        "school" to studentToPush.school,
+                        "parent_name" to studentToPush.parentName,
+                        "parent_phone" to studentToPush.parentPhone,
+                        "joining_date" to studentToPush.joiningDate,
+                        "gender" to studentToPush.gender,
+                        "medium" to studentToPush.medium,
+                        "board" to studentToPush.board,
+                        "group_name" to studentToPush.groupName,
+                        "admission_date" to studentToPush.admissionDate,
+                        "monthly_fee" to studentToPush.monthlyFee,
+                        "is_fee_paid" to if (studentToPush.isFeePaid) 1 else 0,
                         "last_paid_month" to monthKey,
-                        "payment_history" to student.paymentHistory
+                        "payment_history" to studentToPush.paymentHistory,
+                        "receipt_history" to studentToPush.receiptHistory
                     )
-                    db.collection("students").document(student.id.toString()).set(studentMap)
+                    db.collection("students").document(studentToPush.id.toString()).set(studentMap).awaitTask()
+                    Log.d("FIRESTORE", "Fee status successfully saved to Firestore for student ${studentToPush.id}")
+                } catch (e: Exception) {
+                    Log.e("FIRESTORE", "Error updating fee", e)
                 }
-            } catch (e: Exception) {
-                Log.e("FIRESTORE", "Error updating fee", e)
+            }
+        }
+    }
+
+    fun editStudentPaymentRecord(studentId: Long, monthKey: String, newMethod: String, newReceiptId: String) {
+        var targetStudent: StudentEntity? = null
+
+        _students.update { list ->
+            val updated = list.map { student ->
+                if (student.id == studentId) {
+                    val newHistory = student.paymentHistory.toMutableMap()
+                    val newReceipts = student.receiptHistory.toMutableMap()
+                    newHistory[monthKey] = newMethod
+                    if (newReceiptId.isNotBlank()) {
+                        newReceipts[monthKey] = newReceiptId
+                    }
+                    val updatedStudent = student.copy(paymentHistory = newHistory, receiptHistory = newReceipts)
+                    targetStudent = updatedStudent
+                    updatedStudent
+                } else {
+                    student
+                }
+            }
+            saveStudentsToPrefs(updated)
+            updated
+        }
+
+        val studentToPush = targetStudent
+        if (studentToPush != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    val studentMap = hashMapOf(
+                        "id" to studentToPush.id,
+                        "name" to studentToPush.name,
+                        "student_class" to studentToPush.studentClass,
+                        "school" to studentToPush.school,
+                        "parent_name" to studentToPush.parentName,
+                        "parent_phone" to studentToPush.parentPhone,
+                        "joining_date" to studentToPush.joiningDate,
+                        "gender" to studentToPush.gender,
+                        "medium" to studentToPush.medium,
+                        "board" to studentToPush.board,
+                        "group_name" to studentToPush.groupName,
+                        "admission_date" to studentToPush.admissionDate,
+                        "monthly_fee" to studentToPush.monthlyFee,
+                        "is_fee_paid" to if (studentToPush.isFeePaid) 1 else 0,
+                        "last_paid_month" to studentToPush.lastPaidMonth,
+                        "payment_history" to studentToPush.paymentHistory,
+                        "receipt_history" to studentToPush.receiptHistory
+                    )
+                    db.collection("students").document(studentToPush.id.toString()).set(studentMap).awaitTask()
+                    Log.d("FIRESTORE", "Edited payment record saved to Firestore for student ${studentToPush.id}")
+                } catch (e: Exception) {
+                    Log.e("FIRESTORE", "Error editing payment record", e)
+                }
+            }
+        }
+    }
+
+    fun deleteStudentPaymentRecord(studentId: Long, monthKey: String) {
+        var targetStudent: StudentEntity? = null
+
+        _students.update { list ->
+            val updated = list.map { student ->
+                if (student.id == studentId) {
+                    val newHistory = student.paymentHistory.toMutableMap()
+                    val newReceipts = student.receiptHistory.toMutableMap()
+                    newHistory.remove(monthKey)
+                    newReceipts.remove(monthKey)
+
+                    val latestRemaining = newHistory.keys.maxOrNull() ?: ""
+                    val isPaidNow = latestRemaining.isNotBlank() && latestRemaining == monthKey
+
+                    val updatedStudent = student.copy(
+                        isFeePaid = isPaidNow,
+                        lastPaidMonth = latestRemaining,
+                        paymentHistory = newHistory,
+                        receiptHistory = newReceipts
+                    )
+                    targetStudent = updatedStudent
+                    updatedStudent
+                } else {
+                    student
+                }
+            }
+            saveStudentsToPrefs(updated)
+            updated
+        }
+
+        val studentToPush = targetStudent
+        if (studentToPush != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    val studentMap = hashMapOf(
+                        "id" to studentToPush.id,
+                        "name" to studentToPush.name,
+                        "student_class" to studentToPush.studentClass,
+                        "school" to studentToPush.school,
+                        "parent_name" to studentToPush.parentName,
+                        "parent_phone" to studentToPush.parentPhone,
+                        "joining_date" to studentToPush.joiningDate,
+                        "gender" to studentToPush.gender,
+                        "medium" to studentToPush.medium,
+                        "board" to studentToPush.board,
+                        "group_name" to studentToPush.groupName,
+                        "admission_date" to studentToPush.admissionDate,
+                        "monthly_fee" to studentToPush.monthlyFee,
+                        "is_fee_paid" to if (studentToPush.isFeePaid) 1 else 0,
+                        "last_paid_month" to studentToPush.lastPaidMonth,
+                        "payment_history" to studentToPush.paymentHistory,
+                        "receipt_history" to studentToPush.receiptHistory
+                    )
+                    db.collection("students").document(studentToPush.id.toString()).set(studentMap).awaitTask()
+                    Log.d("FIRESTORE", "Deleted payment record saved to Firestore for student ${studentToPush.id}")
+                } catch (e: Exception) {
+                    Log.e("FIRESTORE", "Error deleting payment record", e)
+                }
             }
         }
     }
@@ -1619,6 +1834,8 @@ class AneesViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             var syncedCount = 0
             val list = _students.value
+            pushSettingsToFirestore()
+
             for (s in list) {
                 try {
                     val studentMap = hashMapOf(
@@ -1636,14 +1853,18 @@ class AneesViewModel(application: Application) : AndroidViewModel(application) {
                         "admission_date" to s.admissionDate,
                         "monthly_fee" to s.monthlyFee,
                         "is_fee_paid" to if (s.isFeePaid) 1 else 0,
-                        "last_paid_month" to s.lastPaidMonth
+                        "last_paid_month" to s.lastPaidMonth,
+                        "payment_history" to s.paymentHistory,
+                        "receipt_history" to s.receiptHistory
                     )
-                    db.collection("students").document(s.id.toString()).set(studentMap)
+                    db.collection("students").document(s.id.toString()).set(studentMap).awaitTask()
                     syncedCount++
-                } catch (_: Exception) {}
+                } catch (e: Exception) {
+                    Log.e("FIRESTORE", "Error syncing student ${s.id} to cloud", e)
+                }
             }
             withContext(Dispatchers.Main) {
-                onResult(syncedCount, "Successfully synced $syncedCount students to Firebase Firestore!")
+                onResult(syncedCount, "Successfully synced $syncedCount students & fee records to Firebase Firestore!")
             }
         }
     }

@@ -22,5 +22,6 @@ data class StudentEntity(
     val isFeePaid: Boolean = false,
     val lastPaidMonth: String = "2026-09",
     val paymentHistory: Map<String, String> = emptyMap(), // "YYYY-MM" -> "Cash" / "GPay"
+    val receiptHistory: Map<String, String> = emptyMap(), // "YYYY-MM" -> "84920"
     val notes: String = ""
 )

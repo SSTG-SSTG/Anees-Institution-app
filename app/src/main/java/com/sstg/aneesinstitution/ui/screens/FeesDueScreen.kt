@@ -1,6 +1,7 @@
 package com.sstg.aneesinstitution.ui.screens
 
 import android.content.Intent
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -38,36 +39,59 @@ fun FeesDueScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var studentToMarkPaid by remember { mutableStateOf<StudentEntity?>(null) }
+    var selectedPaymentMethod by remember { mutableStateOf("Cash") }
+    var generatedReceiptId by remember { mutableStateOf("") }
     var snackbarMessage by remember { mutableStateOf("") }
+
+    LaunchedEffect(studentToMarkPaid) {
+        if (studentToMarkPaid != null) {
+            generatedReceiptId = String.format(java.util.Locale.US, "%05d", (10000..99999).random())
+        }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
 
     val calendar = Calendar.getInstance()
     val currentYear = calendar.get(Calendar.YEAR)
     val currentMonth = calendar.get(Calendar.MONTH) + 1
     val currentDay = calendar.get(Calendar.DAY_OF_MONTH)
+    val currentMonthKey = String.format(java.util.Locale.US, "%04d-%02d", currentYear, currentMonth)
 
-    // Filter unpaid students whose exact admission day of the month has arrived
+    val prevCal = Calendar.getInstance()
+    prevCal.add(Calendar.MONTH, -1)
+    val previousMonthKey = String.format(java.util.Locale.US, "%04d-%02d", prevCal.get(Calendar.YEAR), prevCal.get(Calendar.MONTH) + 1)
+
+    // Filter unpaid students whose fee due date (admission day of month) has arrived or who have overdue pending fees
     val unpaidStudents = students.filter { student ->
-        if (student.isFeePaid) return@filter false
-        val admDate = student.admissionDate
-        if (admDate.length >= 10) {
-            try {
-                val parts = admDate.split("-")
-                val admYear = parts[0].toInt()
-                val admMonth = parts[1].toInt()
-                val admDay = parts[2].toInt()
+        // 1. Check if student has already paid for current month
+        val isPaidForCurrentMonth = student.paymentHistory.containsKey(currentMonthKey) ||
+                (student.isFeePaid && student.lastPaidMonth == currentMonthKey)
+        if (isPaidForCurrentMonth) return@filter false
 
-                if (currentYear < admYear || (currentYear == admYear && currentMonth < admMonth)) {
-                    false // Future admission month
-                } else {
-                    currentDay >= admDay
-                }
-            } catch (_: Exception) {
-                true
+        // Extract admission day of month
+        var admDay = 1
+        if (student.admissionDate.length >= 10) {
+            val parts = student.admissionDate.split("-")
+            if (parts.size >= 3) {
+                admDay = parts[2].toIntOrNull() ?: 1
             }
-        } else {
-            true
+        } else if (student.joiningDate.length >= 10) {
+            val parts = student.joiningDate.split("-")
+            if (parts.size >= 3) {
+                admDay = parts[2].toIntOrNull() ?: 1
+            }
         }
+
+        // 2. Check if student has paid for previous month
+        val hasPaidPreviousMonth = student.paymentHistory.containsKey(previousMonthKey) ||
+                (student.isFeePaid && student.lastPaidMonth >= previousMonthKey)
+
+        // If overdue from previous months, show immediately as pending
+        if (!hasPaidPreviousMonth) {
+            return@filter true
+        }
+
+        // 3. For current month, show only if today's day of month >= student's admission day of month
+        currentDay >= admDay
     }
 
     val filteredStudents = unpaidStudents.filter { s ->
@@ -192,17 +216,59 @@ fun FeesDueScreen(
     }
 
     if (studentToMarkPaid != null) {
+        val paymentOptions = listOf("Cash", "GPay")
         AlertDialog(
             onDismissRequest = { studentToMarkPaid = null },
             title = { Text("Mark Fee as Paid") },
-            text = { Text("Mark current month fee as paid for ${studentToMarkPaid!!.name}?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Mark current month fee as paid for ${studentToMarkPaid!!.name}:", fontWeight = FontWeight.Medium)
+
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Receipt ID:", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            Text("#$generatedReceiptId", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+
+                    Text("Select Payment Method:", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    paymentOptions.forEach { method ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedPaymentMethod = method }
+                                .padding(vertical = 4.dp)
+                        ) {
+                            RadioButton(
+                                selected = (selectedPaymentMethod == method),
+                                onClick = { selectedPaymentMethod = method }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(method, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+            },
             confirmButton = {
-                Button(onClick = {
-                    viewModel.updateStudentFeeStatus(studentToMarkPaid!!.id, true)
-                    snackbarMessage = "Fee marked as paid for ${studentToMarkPaid!!.name}"
-                    studentToMarkPaid = null
-                }) {
-                    Text("Confirm")
+                Button(
+                    onClick = {
+                        viewModel.updateStudentFeeStatus(studentToMarkPaid!!.id, true, selectedPaymentMethod, generatedReceiptId)
+                        snackbarMessage = "Fee marked as paid (Receipt #$generatedReceiptId) for ${studentToMarkPaid!!.name}"
+                        studentToMarkPaid = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2E7D32))
+                ) {
+                    Text("Confirm Payment")
                 }
             },
             dismissButton = {
@@ -221,6 +287,36 @@ fun FeesDueScreen(
     }
 }
 
+fun getDueMonthName(student: StudentEntity): String {
+    val calendar = Calendar.getInstance()
+    var targetYear = calendar.get(Calendar.YEAR)
+    var targetMonth = calendar.get(Calendar.MONTH) + 1
+
+    val lastPaid = student.lastPaidMonth.replace("/", "-")
+    if (lastPaid.length >= 7) {
+        val parts = lastPaid.split("-")
+        if (parts.size >= 2) {
+            val yr = parts[0].toIntOrNull()
+            val mo = parts[1].toIntOrNull()
+            if (yr != null && mo != null) {
+                if (mo == 12) {
+                    targetYear = yr + 1
+                    targetMonth = 1
+                } else {
+                    targetYear = yr
+                    targetMonth = mo + 1
+                }
+            }
+        }
+    }
+
+    val cal = Calendar.getInstance()
+    cal.set(Calendar.YEAR, targetYear)
+    cal.set(Calendar.MONTH, targetMonth - 1)
+    val monthName = cal.getDisplayName(Calendar.MONTH, Calendar.LONG, java.util.Locale.US) ?: ""
+    return if (monthName.isNotBlank()) "$monthName $targetYear" else "Current Month"
+}
+
 @Composable
 fun FeeDueItemCard(
     student: StudentEntity,
@@ -228,6 +324,7 @@ fun FeeDueItemCard(
     onMarkPaid: () -> Unit,
     onWhatsAppReminder: () -> Unit
 ) {
+    val dueMonthName = getDueMonthName(student)
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
@@ -249,7 +346,7 @@ fun FeeDueItemCard(
             }
             Text("Class: ${student.studentClass} | ${student.board} | School: ${student.school}", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text("Parent: ${student.parentName} (${student.parentPhone})", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("Admission Date: ${student.admissionDate}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Due Month : $dueMonthName", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
 
             Spacer(modifier = Modifier.height(4.dp))
 
