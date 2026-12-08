@@ -1486,9 +1486,11 @@ class AneesViewModel(application: Application) : AndroidViewModel(application) {
                     "admission_date" to admissionDate,
                     "monthly_fee" to defaultFee,
                     "is_fee_paid" to 0,
-                    "last_paid_month" to "2026-09"
+                    "last_paid_month" to "2026-09",
+                    "payment_history" to newStudent.paymentHistory,
+                    "receipt_history" to newStudent.receiptHistory
                 )
-                db.collection("students").document(newStudent.id.toString()).set(studentMap)
+                db.collection("students").document(newStudent.id.toString()).set(studentMap).awaitTask()
             } catch (e: Exception) {
                 Log.e("FIRESTORE", "Error adding student", e)
             }
@@ -1519,9 +1521,11 @@ class AneesViewModel(application: Application) : AndroidViewModel(application) {
                     "admission_date" to student.admissionDate,
                     "monthly_fee" to student.monthlyFee,
                     "is_fee_paid" to if (student.isFeePaid) 1 else 0,
-                    "last_paid_month" to student.lastPaidMonth
+                    "last_paid_month" to student.lastPaidMonth,
+                    "payment_history" to student.paymentHistory,
+                    "receipt_history" to student.receiptHistory
                 )
-                db.collection("students").document(student.id.toString()).set(studentMap)
+                db.collection("students").document(student.id.toString()).set(studentMap).awaitTask()
             } catch (e: Exception) {
                 Log.e("FIRESTORE", "Error updating student", e)
             }
@@ -1540,6 +1544,108 @@ class AneesViewModel(application: Application) : AndroidViewModel(application) {
                 db.collection("students").document(student.id.toString()).delete()
             } catch (e: Exception) {
                 Log.e("FIRESTORE", "Error deleting student", e)
+            }
+        }
+    }
+
+    private suspend fun pushPaymentRecordToFirestore(student: StudentEntity, monthKey: String, method: String, receiptId: String) {
+        try {
+            val docId = "${student.id}_$monthKey"
+            val paymentMap = hashMapOf(
+                "student_id" to student.id,
+                "student_name" to student.name,
+                "student_class" to student.studentClass,
+                "board" to student.board,
+                "month" to monthKey,
+                "amount" to student.monthlyFee,
+                "payment_method" to method,
+                "receipt_id" to receiptId,
+                "updated_at" to System.currentTimeMillis()
+            )
+            db.collection("payments").document(docId).set(paymentMap).awaitTask()
+            Log.d("FIRESTORE", "Successfully saved payment record $docId to payments collection in Firestore")
+        } catch (e: Exception) {
+            Log.e("FIRESTORE", "Error pushing to payments collection", e)
+        }
+    }
+
+    private suspend fun deletePaymentRecordFromFirestore(studentId: Long, monthKey: String) {
+        try {
+            val docId = "${studentId}_$monthKey"
+            db.collection("payments").document(docId).delete().awaitTask()
+            Log.d("FIRESTORE", "Successfully deleted payment record $docId from payments collection in Firestore")
+        } catch (e: Exception) {
+            Log.e("FIRESTORE", "Error deleting from payments collection", e)
+        }
+    }
+
+    fun updateStudentFeeStatusForMonth(studentId: Long, monthKey: String, isPaid: Boolean, paymentMethod: String = "Cash", receiptId: String = "") {
+        val finalReceiptId = if (receiptId.isNotBlank()) receiptId else String.format(Locale.US, "%05d", (10000..99999).random())
+
+        var targetStudent: StudentEntity? = null
+
+        _students.update { list ->
+            val updated = list.map { student ->
+                if (student.id == studentId) {
+                    val newHistory = student.paymentHistory.toMutableMap()
+                    val newReceipts = student.receiptHistory.toMutableMap()
+                    if (isPaid) {
+                        newHistory[monthKey] = paymentMethod
+                        newReceipts[monthKey] = finalReceiptId
+                    } else {
+                        newHistory.remove(monthKey)
+                        newReceipts.remove(monthKey)
+                    }
+                    val latestPaidMonth = newHistory.keys.maxOrNull() ?: monthKey
+                    val updatedStudent = student.copy(
+                        isFeePaid = isPaid,
+                        lastPaidMonth = latestPaidMonth,
+                        paymentHistory = newHistory,
+                        receiptHistory = newReceipts
+                    )
+                    targetStudent = updatedStudent
+                    updatedStudent
+                } else {
+                    student
+                }
+            }
+            saveStudentsToPrefs(updated)
+            updated
+        }
+
+        val studentToPush = targetStudent
+        if (studentToPush != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    val studentMap = hashMapOf(
+                        "id" to studentToPush.id,
+                        "name" to studentToPush.name,
+                        "student_class" to studentToPush.studentClass,
+                        "school" to studentToPush.school,
+                        "parent_name" to studentToPush.parentName,
+                        "parent_phone" to studentToPush.parentPhone,
+                        "joining_date" to studentToPush.joiningDate,
+                        "gender" to studentToPush.gender,
+                        "medium" to studentToPush.medium,
+                        "board" to studentToPush.board,
+                        "group_name" to studentToPush.groupName,
+                        "admission_date" to studentToPush.admissionDate,
+                        "monthly_fee" to studentToPush.monthlyFee,
+                        "is_fee_paid" to if (studentToPush.isFeePaid) 1 else 0,
+                        "last_paid_month" to studentToPush.lastPaidMonth,
+                        "payment_history" to studentToPush.paymentHistory,
+                        "receipt_history" to studentToPush.receiptHistory
+                    )
+                    db.collection("students").document(studentToPush.id.toString()).set(studentMap).awaitTask()
+                    if (isPaid) {
+                        pushPaymentRecordToFirestore(studentToPush, monthKey, paymentMethod, finalReceiptId)
+                    } else {
+                        deletePaymentRecordFromFirestore(studentToPush.id, monthKey)
+                    }
+                    Log.d("FIRESTORE", "Fee status successfully saved to Firestore for student ${studentToPush.id}")
+                } catch (e: Exception) {
+                    Log.e("FIRESTORE", "Error updating fee", e)
+                }
             }
         }
     }
@@ -1603,6 +1709,11 @@ class AneesViewModel(application: Application) : AndroidViewModel(application) {
                         "receipt_history" to studentToPush.receiptHistory
                     )
                     db.collection("students").document(studentToPush.id.toString()).set(studentMap).awaitTask()
+                    if (isPaid) {
+                        pushPaymentRecordToFirestore(studentToPush, monthKey, paymentMethod, finalReceiptId)
+                    } else {
+                        deletePaymentRecordFromFirestore(studentToPush.id, monthKey)
+                    }
                     Log.d("FIRESTORE", "Fee status successfully saved to Firestore for student ${studentToPush.id}")
                 } catch (e: Exception) {
                     Log.e("FIRESTORE", "Error updating fee", e)
@@ -1658,6 +1769,7 @@ class AneesViewModel(application: Application) : AndroidViewModel(application) {
                         "receipt_history" to studentToPush.receiptHistory
                     )
                     db.collection("students").document(studentToPush.id.toString()).set(studentMap).awaitTask()
+                    pushPaymentRecordToFirestore(studentToPush, monthKey, newMethod, newReceiptId)
                     Log.d("FIRESTORE", "Edited payment record saved to Firestore for student ${studentToPush.id}")
                 } catch (e: Exception) {
                     Log.e("FIRESTORE", "Error editing payment record", e)
@@ -1720,6 +1832,7 @@ class AneesViewModel(application: Application) : AndroidViewModel(application) {
                         "receipt_history" to studentToPush.receiptHistory
                     )
                     db.collection("students").document(studentToPush.id.toString()).set(studentMap).awaitTask()
+                    deletePaymentRecordFromFirestore(studentToPush.id, monthKey)
                     Log.d("FIRESTORE", "Deleted payment record saved to Firestore for student ${studentToPush.id}")
                 } catch (e: Exception) {
                     Log.e("FIRESTORE", "Error deleting payment record", e)
@@ -1858,6 +1971,13 @@ class AneesViewModel(application: Application) : AndroidViewModel(application) {
                         "receipt_history" to s.receiptHistory
                     )
                     db.collection("students").document(s.id.toString()).set(studentMap).awaitTask()
+
+                    // Also sync every payment history entry to top-level "payments" collection
+                    for ((mKey, method) in s.paymentHistory) {
+                        val rId = s.receiptHistory[mKey] ?: ""
+                        pushPaymentRecordToFirestore(s, mKey, method, rId)
+                    }
+
                     syncedCount++
                 } catch (e: Exception) {
                     Log.e("FIRESTORE", "Error syncing student ${s.id} to cloud", e)

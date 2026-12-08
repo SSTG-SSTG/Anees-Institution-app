@@ -3,12 +3,11 @@ package com.sstg.aneesinstitution.ui.screens
 import android.app.DatePickerDialog
 import android.content.Context
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -37,7 +36,7 @@ fun AttendanceScreen(
     val attendanceHistory by viewModel.attendanceHistory.collectAsState()
     val leaveReasons by viewModel.leaveReasons.collectAsState()
 
-    var selectedTab by remember { mutableStateOf(0) }
+    var selectedTab by remember { mutableIntStateOf(0) }
     
     val calendar = Calendar.getInstance()
     val todayStr = String.format(Locale.US, "%04d-%02d-%02d", calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH) + 1, calendar.get(Calendar.DAY_OF_MONTH))
@@ -51,6 +50,10 @@ fun AttendanceScreen(
     // Selected date for editing in History tab
     var editingDate by remember { mutableStateOf<String?>(null) }
     val editAttendanceMap = remember { mutableStateMapOf<Long, String>() }
+
+    // Selected date for editing leave reason in History tab
+    var editingLeaveDate by remember { mutableStateOf<String?>(null) }
+    var editingLeaveReasonInput by remember { mutableStateOf("") }
 
     // Delete confirmation for history date
     var dateToDelete by remember { mutableStateOf<String?>(null) }
@@ -113,12 +116,10 @@ fun AttendanceScreen(
         }
     }
 
-    // Initialize default status as Present for all students if not set
-    LaunchedEffect(students) {
+    // Initialize default status as Present for all students whenever date or student list changes
+    LaunchedEffect(students, selectedDate) {
         students.forEach { student ->
-            if (!attendanceMap.containsKey(student.id)) {
-                attendanceMap[student.id] = "Present"
-            }
+            attendanceMap[student.id] = "Present"
         }
     }
 
@@ -130,7 +131,7 @@ fun AttendanceScreen(
                 title = { Text("Attendance Management") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -193,7 +194,10 @@ fun AttendanceScreen(
                             }
 
                             Button(
-                                onClick = { showLeaveDialog = true },
+                                onClick = {
+                                    currentLeaveReasonInput = currentLeaveReason
+                                    showLeaveDialog = true
+                                },
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier.height(38.dp)
                             ) {
@@ -249,10 +253,13 @@ fun AttendanceScreen(
                                         dateMap[student.id] = st
                                     }
                                     viewModel.markAttendanceForDate(selectedDate, dateMap) { success, errorMsg ->
-                                        saveMessage = if (success) {
-                                            "Attendance for $selectedDate successfully saved to Cloud!"
+                                        if (success) {
+                                            students.forEach { student ->
+                                                attendanceMap[student.id] = "Present"
+                                            }
+                                            saveMessage = "Attendance for $selectedDate successfully saved to Cloud!"
                                         } else {
-                                            "Cloud sync failed: $errorMsg"
+                                            saveMessage = "Cloud sync failed: $errorMsg"
                                         }
                                     }
                                 },
@@ -295,10 +302,14 @@ fun AttendanceScreen(
 
                                         monthsMap.values.forEach { daysList ->
                                             daysList.forEach { entry ->
-                                                val map = entry.value
-                                                totalPresent += map.values.count { it.equals("Present", true) || it.equals("P", true) }
-                                                totalAbsent += map.values.count { it.equals("Absent", true) }
-                                                totalLeave += map.values.count { it.equals("Leave", true) }
+                                                val dKey = entry.key
+                                                val r = leaveReasons[dKey] ?: leaveReasons[dKey.replace("/", "-")] ?: leaveReasons[dKey.replace("-", "/")]
+                                                if (r.isNullOrBlank()) {
+                                                    val map = entry.value
+                                                    totalPresent += map.values.count { it.equals("Present", true) || it.equals("P", true) }
+                                                    totalAbsent += map.values.count { it.equals("Absent", true) }
+                                                    totalLeave += map.values.count { it.equals("Leave", true) }
+                                                }
                                             }
                                         }
 
@@ -375,7 +386,7 @@ fun AttendanceScreen(
                                     onClick = { selectedHistoryYear = null },
                                     contentPadding = PaddingValues(0.dp)
                                 ) {
-                                    Icon(Icons.Default.ArrowBack, contentDescription = "Back", modifier = Modifier.size(18.dp))
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Back to Years", fontWeight = FontWeight.Bold)
                                 }
@@ -400,10 +411,14 @@ fun AttendanceScreen(
                                         var totalLeave = 0
 
                                         daysList.forEach { entry ->
-                                            val map = entry.value
-                                            totalPresent += map.values.count { it.equals("Present", true) || it.equals("P", true) }
-                                            totalAbsent += map.values.count { it.equals("Absent", true) }
-                                            totalLeave += map.values.count { it.equals("Leave", true) }
+                                            val dKey = entry.key
+                                            val r = leaveReasons[dKey] ?: leaveReasons[dKey.replace("/", "-")] ?: leaveReasons[dKey.replace("-", "/")]
+                                            if (r.isNullOrBlank()) {
+                                                val map = entry.value
+                                                totalPresent += map.values.count { it.equals("Present", true) || it.equals("P", true) }
+                                                totalAbsent += map.values.count { it.equals("Absent", true) }
+                                                totalLeave += map.values.count { it.equals("Leave", true) }
+                                            }
                                         }
 
                                         val totalValid = totalPresent + totalAbsent
@@ -482,7 +497,7 @@ fun AttendanceScreen(
                                     onClick = { selectedHistoryMonth = null },
                                     contentPadding = PaddingValues(0.dp)
                                 ) {
-                                    Icon(Icons.Default.ArrowBack, contentDescription = "Back", modifier = Modifier.size(18.dp))
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Back to Months", fontWeight = FontWeight.Bold)
                                 }
@@ -502,6 +517,8 @@ fun AttendanceScreen(
                                         val date = entry.key
                                         val map = entry.value
                                         val reason = leaveReasons[date] ?: leaveReasons[date.replace("/", "-")] ?: leaveReasons[date.replace("-", "/")]
+                                        val isLeaveDate = !reason.isNullOrBlank()
+
                                         val presentCount = map.values.count { it.equals("Present", true) || it.equals("P", true) }
                                         val absentCount = map.values.count { it.equals("Absent", true) }
                                         val leaveCount = map.values.count { it.equals("Leave", true) }
@@ -523,30 +540,37 @@ fun AttendanceScreen(
                                                 ) {
                                                     Text("Date: $date", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                                                     Row {
-                                                        IconButton(onClick = {
-                                                            val absentStudents = students.filter { map[it.id] == "Absent" }
-                                                            val textToCopy = buildString {
-                                                                append("Date: $date\n")
-                                                                append("Today Absentees:\n")
-                                                                if (absentStudents.isEmpty()) {
-                                                                    append("None")
-                                                                } else {
-                                                                    absentStudents.forEachIndexed { index, student ->
-                                                                        append("${index + 1}. ${student.name} (${student.studentClass})\n")
+                                                        if (!isLeaveDate) {
+                                                            IconButton(onClick = {
+                                                                val absentStudents = students.filter { map[it.id] == "Absent" }
+                                                                val textToCopy = buildString {
+                                                                    append("Date: $date\n")
+                                                                    append("Today Absentees:\n")
+                                                                    if (absentStudents.isEmpty()) {
+                                                                        append("None")
+                                                                    } else {
+                                                                        absentStudents.forEachIndexed { index, student ->
+                                                                            append("${index + 1}. ${student.name} (${student.studentClass})\n")
+                                                                        }
                                                                     }
                                                                 }
+                                                                val clipboardManager = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                                                val clipData = android.content.ClipData.newPlainText("Absentees", textToCopy)
+                                                                clipboardManager.setPrimaryClip(clipData)
+                                                                saveMessage = "Absentees copied to clipboard!"
+                                                            }) {
+                                                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy Absentees", tint = MaterialTheme.colorScheme.secondary)
                                                             }
-                                                            val clipboardManager = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                                            val clipData = android.content.ClipData.newPlainText("Absentees", textToCopy)
-                                                            clipboardManager.setPrimaryClip(clipData)
-                                                            saveMessage = "Absentees copied to clipboard!"
-                                                        }) {
-                                                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy Absentees", tint = MaterialTheme.colorScheme.secondary)
                                                         }
                                                         IconButton(onClick = {
-                                                            editingDate = date
-                                                            editAttendanceMap.clear()
-                                                            editAttendanceMap.putAll(map)
+                                                            if (isLeaveDate) {
+                                                                editingLeaveDate = date
+                                                                editingLeaveReasonInput = reason ?: ""
+                                                            } else {
+                                                                editingDate = date
+                                                                editAttendanceMap.clear()
+                                                                editAttendanceMap.putAll(map)
+                                                            }
                                                         }) {
                                                             Icon(Icons.Default.Edit, contentDescription = "Edit", tint = MaterialTheme.colorScheme.primary)
                                                         }
@@ -556,17 +580,25 @@ fun AttendanceScreen(
                                                     }
                                                 }
 
-                                                if (!reason.isNullOrBlank()) {
-                                                    Text("Note: $reason", fontSize = 13.sp, color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Medium)
-                                                }
-
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.SpaceBetween
-                                                ) {
-                                                    Text("Present: $presentCount", fontSize = 13.sp, color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold)
-                                                    Text("Absent: $absentCount", fontSize = 13.sp, color = Color(0xFFC62828), fontWeight = FontWeight.Bold)
-                                                    Text("Leave: $leaveCount", fontSize = 13.sp, color = Color(0xFFEF6C00), fontWeight = FontWeight.Bold)
+                                                if (isLeaveDate) {
+                                                    Card(
+                                                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Column(modifier = Modifier.padding(10.dp)) {
+                                                            Text("Holiday / Leave Reason:", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onErrorContainer, fontSize = 13.sp)
+                                                            Text(reason!!, color = MaterialTheme.colorScheme.onErrorContainer, fontSize = 14.sp)
+                                                        }
+                                                    }
+                                                } else {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween
+                                                    ) {
+                                                        Text("Present: $presentCount", fontSize = 13.sp, color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold)
+                                                        Text("Absent: $absentCount", fontSize = 13.sp, color = Color(0xFFC62828), fontWeight = FontWeight.Bold)
+                                                        Text("Leave: $leaveCount", fontSize = 13.sp, color = Color(0xFFEF6C00), fontWeight = FontWeight.Bold)
+                                                    }
                                                 }
                                             }
                                         }
@@ -580,7 +612,7 @@ fun AttendanceScreen(
         }
     }
 
-    // Edit Attendance Dialog
+    // Edit Student Attendance Dialog
     if (editingDate != null) {
         AlertDialog(
             onDismissRequest = { editingDate = null },
@@ -622,6 +654,36 @@ fun AttendanceScreen(
         )
     }
 
+    // Edit Leave Reason Dialog (for history items)
+    if (editingLeaveDate != null) {
+        AlertDialog(
+            onDismissRequest = { editingLeaveDate = null },
+            title = { Text("Edit Leave / Holiday Reason for $editingLeaveDate") },
+            text = {
+                OutlinedTextField(
+                    value = editingLeaveReasonInput,
+                    onValueChange = { editingLeaveReasonInput = it },
+                    label = { Text("Reason (e.g., Gandhi Jayanti Holiday)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    viewModel.setLeaveReason(editingLeaveDate!!, editingLeaveReasonInput)
+                    saveMessage = "Leave reason updated for $editingLeaveDate"
+                    editingLeaveDate = null
+                }) {
+                    Text("Save Changes")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingLeaveDate = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     // Delete Attendance Confirmation Dialog
     if (dateToDelete != null) {
         AlertDialog(
@@ -649,7 +711,7 @@ fun AttendanceScreen(
         )
     }
 
-    // Leave Reason Dialog
+    // Leave Reason Dialog (Mark Attendance tab)
     if (showLeaveDialog) {
         AlertDialog(
             onDismissRequest = { showLeaveDialog = false },
